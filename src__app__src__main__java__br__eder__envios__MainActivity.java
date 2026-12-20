@@ -357,7 +357,26 @@ public class MainActivity extends Activity {
         else if (req == PERM_CONTACTS) toast("Sem permissão de contatos não dá para escolher quem recebe.");
     }
 
+    /** Contatos que o próprio WhatsApp marcou na agenda, com o número exato que ele usa. */
+    List<String[]> loadWhatsAppContacts() {
+        Map<String, String[]> byNumber = new LinkedHashMap<>();
+        String mime = "com.whatsapp.w4b".equals(st.pkg()) ? "vnd.android.cursor.item/vnd.com.whatsapp.w4b.profile" : "vnd.android.cursor.item/vnd.com.whatsapp.profile";
+        String[] proj = {ContactsContract.Data.DISPLAY_NAME, ContactsContract.Data.DATA1};
+        try (Cursor c = getContentResolver().query(ContactsContract.Data.CONTENT_URI, proj, ContactsContract.Data.MIMETYPE + "=?", new String[]{mime},
+                ContactsContract.Data.DISPLAY_NAME + " COLLATE NOCASE ASC")) {
+            while (c != null && c.moveToNext()) {
+                String name = c.getString(0), jid = c.getString(1);
+                if (name == null || jid == null || !jid.endsWith("@s.whatsapp.net")) continue;
+                String n = jid.substring(0, jid.indexOf('@'));
+                if (!byNumber.containsKey(n)) byNumber.put(n, new String[]{name, n});
+            }
+        } catch (Exception ignored) { }
+        return new ArrayList<>(byNumber.values());
+    }
+
     List<String[]> loadPhoneContacts() {
+        List<String[]> wa = loadWhatsAppContacts();
+        if (!wa.isEmpty()) return wa;
         Map<String, String[]> byNumber = new LinkedHashMap<>();
         String[] proj = {ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME, ContactsContract.CommonDataKinds.Phone.NUMBER};
         try (Cursor c = getContentResolver().query(ContactsContract.CommonDataKinds.Phone.CONTENT_URI, proj, null, null,
@@ -375,6 +394,7 @@ public class MainActivity extends Activity {
 
     void openContactPicker() {
         List<String[]> all = loadPhoneContacts();
+        boolean fromWa = !loadWhatsAppContacts().isEmpty();
         List<String[]> chosen = st.contacts();
         java.util.HashSet<String> sel = new java.util.HashSet<>();
         for (String[] c : chosen) sel.add(c[1]);
@@ -417,7 +437,7 @@ public class MainActivity extends Activity {
         });
 
         new AlertDialog.Builder(this)
-                .setTitle("Quem recebe o bom dia")
+                .setTitle(fromWa ? "Contatos do WhatsApp" : "Contatos da agenda")
                 .setView(box)
                 .setPositiveButton("Salvar", (d, w) -> {
                     List<String[]> out = new ArrayList<>();

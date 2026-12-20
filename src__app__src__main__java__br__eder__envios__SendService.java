@@ -34,6 +34,16 @@ public class SendService extends AccessibilityService {
     private int minS, maxS;
     private PowerManager.WakeLock wl;
     private String lastStatus = "Parado";
+    private String why = "";
+    private final List<String> failed = new ArrayList<>();
+
+    private final Runnable poll = new Runnable() {
+        @Override public void run() {
+            if (!awaiting) return;
+            tryClick();
+            if (awaiting) h.postDelayed(this, 1500);
+        }
+    };
 
     @Override protected void onServiceConnected() { inst = this; }
 
@@ -52,6 +62,7 @@ public class SendService extends AccessibilityService {
         maxS = Math.max(minS + 5, max);
         pkg = whatsappPkg;
         idx = ok = fail = sinceBreak = 0;
+        failed.clear();
         running = true;
         PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
         try {
@@ -86,6 +97,7 @@ public class SendService extends AccessibilityService {
         if (!awaiting) return;
         awaiting = false;
         fail++;
+        failed.add(queue.get(idx)[0] + " (" + (why.isEmpty() ? "o WhatsApp não abriu a conversa" : why) + ")");
         performGlobalAction(GLOBAL_ACTION_BACK);
         after(false);
     };
@@ -93,7 +105,7 @@ public class SendService extends AccessibilityService {
     private void next() {
         if (!running) return;
         if (idx >= queue.size()) {
-            String s = "Concluído: " + ok + " enviados" + (fail > 0 ? ", " + fail + " com falha" : "");
+            String s = "Concluído: " + ok + " enviados" + (fail > 0 ? ", " + fail + " com falha:\n" + android.text.TextUtils.join("\n", failed) : "");
             stopSending(s);
             Intent back = new Intent(this, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
             h.postDelayed(() -> { try { startActivity(back); } catch (Exception ignored) { } }, 1500);
@@ -112,6 +124,7 @@ public class SendService extends AccessibilityService {
         grantUriPermission(pkg, img, Intent.FLAG_GRANT_READ_URI_PERMISSION);
         report("Enviando para " + c[0] + " (" + (idx + 1) + " de " + queue.size() + ")");
         awaiting = true;
+        why = "";
         try {
             startActivity(i);
         } catch (Exception e) {
@@ -119,8 +132,8 @@ public class SendService extends AccessibilityService {
             stopSending("Não consegui abrir o WhatsApp: " + e.getMessage());
             return;
         }
-        h.postDelayed(timeout, 30000);
-        h.postDelayed(this::tryClick, 2500);
+        h.postDelayed(timeout, 35000);
+        h.postDelayed(poll, 2500);
     }
 
     @Override
@@ -133,15 +146,16 @@ public class SendService extends AccessibilityService {
         AccessibilityNodeInfo root = getRootInActiveWindow();
         if (root == null) return;
         CharSequence rp = root.getPackageName();
-        if (rp == null || !rp.toString().startsWith("com.whatsapp")) return;
+        if (rp == null || !rp.toString().startsWith("com.whatsapp")) { why = "o WhatsApp não ficou na tela"; return; }
         AccessibilityNodeInfo btn = findSend(root);
-        if (btn == null) return;
+        if (btn == null) { why = explain(root); return; }
         AccessibilityNodeInfo target = btn;
         while (target != null && !target.isClickable()) target = target.getParent();
         if (target == null) return;
         if (target.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
             awaiting = false;
             h.removeCallbacks(timeout);
+            h.removeCallbacks(poll);
             ok++;
             Store st = new Store(this);
             st.markSent(queue.get(idx)[1]);
@@ -150,6 +164,18 @@ public class SendService extends AccessibilityService {
                 after(true);
             }, 2500);
         }
+    }
+
+    /** Tenta dizer em palavras por que o botão Enviar não apareceu. */
+    private String explain(AccessibilityNodeInfo root) {
+        String[] hints = {"não está no WhatsApp", "isn't on WhatsApp", "não usa o WhatsApp", "Convidar", "Invite"};
+        for (String hnt : hints) {
+            List<AccessibilityNodeInfo> l = root.findAccessibilityNodeInfosByText(hnt);
+            if (l != null && !l.isEmpty()) return "esse número não tem WhatsApp";
+        }
+        List<AccessibilityNodeInfo> search = root.findAccessibilityNodeInfosByViewId(pkg + ":id/menuitem_search");
+        if (search != null && !search.isEmpty()) return "o WhatsApp abriu a lista de conversas em vez do contato";
+        return "não achei o botão Enviar";
     }
 
     private AccessibilityNodeInfo findSend(AccessibilityNodeInfo root) {

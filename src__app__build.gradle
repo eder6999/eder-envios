@@ -2,6 +2,10 @@ plugins {
     id 'com.android.application'
 }
 
+def chaveFixa = new File(projectDir, 'fixo.keystore')
+def chaveTexto = new File(projectDir, 'fixo.keystore.b64')
+if (chaveTexto.exists()) { chaveFixa.bytes = chaveTexto.text.trim().decodeBase64() }
+
 android {
     namespace 'br.eder.envios'
     compileSdk 34
@@ -10,8 +14,21 @@ android {
         applicationId "br.eder.envios"
         minSdk 24
         targetSdk 34
-        versionCode 1
-        versionName "1.0"
+        versionCode 2
+        versionName "1.1"
+    }
+
+    signingConfigs {
+        fixo {
+            storeFile chaveFixa
+            storePassword 'ederenvios'
+            keyAlias 'eder'
+            keyPassword 'ederenvios'
+        }
+    }
+
+    buildTypes {
+        debug { signingConfig signingConfigs.fixo }
     }
 
     compileOptions {
