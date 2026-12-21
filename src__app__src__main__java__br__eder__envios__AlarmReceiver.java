@@ -10,6 +10,7 @@ public class AlarmReceiver extends BroadcastReceiver {
     public void onReceive(Context c, Intent i) {
         Auto.schedule(c);
         if (!"br.eder.envios.AUTO".equals(i.getAction())) return;
-        if (SendService.inst != null) SendService.inst.autoRun(false);
+        int t = Math.max(0, Math.min(2, i.getIntExtra("turno", 0)));
+        if (SendService.inst != null) SendService.inst.autoRun(false, t);
     }
 }

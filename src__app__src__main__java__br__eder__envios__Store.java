@@ -23,10 +23,15 @@ public class Store {
     static String today() { return new SimpleDateFormat("yyyy-MM-dd", Locale.US).format(new Date()); }
 
     /** Contato: [0] nome, [1] número só com dígitos (com 55). */
-    List<String[]> contacts() {
+    List<String[]> contacts() { return load("contacts"); }
+
+    /** Pessoas especiais: recebem outra foto e outra mensagem. */
+    List<String[]> specials() { return load("contacts2"); }
+
+    private List<String[]> load(String key) {
         List<String[]> out = new ArrayList<>();
         try {
-            JSONArray a = new JSONArray(p.getString("contacts", "[]"));
+            JSONArray a = new JSONArray(p.getString(key, "[]"));
             for (int i = 0; i < a.length(); i++) {
                 JSONObject o = a.getJSONObject(i);
                 out.add(new String[]{o.getString("n"), o.getString("p")});
@@ -35,16 +40,49 @@ public class Store {
         return out;
     }
 
-    void saveContacts(List<String[]> list) {
+    void saveContacts(List<String[]> list) { save("contacts", list); }
+
+    void saveSpecials(List<String[]> list) { save("contacts2", list); }
+
+    private void save(String key, List<String[]> list) {
         JSONArray a = new JSONArray();
         try {
             for (String[] c : list) a.put(new JSONObject().put("n", c[0]).put("p", c[1]));
         } catch (Exception ignored) { }
-        p.edit().putString("contacts", a.toString()).apply();
+        p.edit().putString(key, a.toString()).apply();
     }
 
-    String msg() { return p.getString("msg", "Bom dia, {nome}! Que Deus abençoe o seu dia."); }
-    void saveMsg(String m) { p.edit().putString("msg", m).apply(); }
+    /** Turnos: 0 = bom dia, 1 = boa tarde, 2 = boa noite. O turno 0 usa as chaves antigas. */
+    static final String[] TURN = {"Bom dia", "Boa tarde", "Boa noite"};
+    static String k(String base, int t) { return t == 0 ? base : base + "_" + t; }
+
+    private static final String[] MSG = {
+            "Bom dia, {nome}! Que Deus abençoe o seu dia.",
+            "Boa tarde, {nome}! Que Deus continue abençoando o seu dia.",
+            "Boa noite, {nome}! Que Deus te dê uma noite de paz e descanso."};
+    private static final String[] MSG2 = {
+            "Bom dia, {nome}! Você é muito especial pra mim. Que Deus te abençoe hoje e sempre!",
+            "Boa tarde, {nome}! Passando pra dizer que você é muito especial. Deus te abençoe!",
+            "Boa noite, {nome}! Você é muito especial pra mim. Durma com os anjos!"};
+
+    String msg(int t) { return p.getString(k("msg", t), MSG[t]); }
+    void saveMsg(int t, String m) { p.edit().putString(k("msg", t), m).apply(); }
+
+    String msg2(int t) { return p.getString(k("msg2", t), MSG2[t]); }
+    void saveMsg2(int t, String m) { p.edit().putString(k("msg2", t), m).apply(); }
+
+    /**
+     * Fila de hoje: [0] nome, [1] número, [2] "1" se for pessoa especial.
+     * Especiais vão primeiro; quem está nas duas listas recebe só a especial.
+     */
+    List<String[]> queueToday(int t) {
+        Set<String> sent = sentToday(t);
+        Set<String> seen = new HashSet<>();
+        List<String[]> q = new ArrayList<>();
+        for (String[] c : specials()) if (!sent.contains(c[1]) && seen.add(c[1])) q.add(new String[]{c[0], c[1], "1"});
+        for (String[] c : contacts()) if (!sent.contains(c[1]) && seen.add(c[1])) q.add(new String[]{c[0], c[1], "0"});
+        return q;
+    }
 
     int minS() { return p.getInt("min", 45); }
     int maxS() { return p.getInt("max", 120); }
@@ -53,18 +91,18 @@ public class Store {
     String pkg() { return p.getString("pkg", "com.whatsapp"); }
     void savePkg(String pkg) { p.edit().putString("pkg", pkg).apply(); }
 
-    Set<String> sentToday() {
-        if (!today().equals(p.getString("sentDate", ""))) return new HashSet<>();
-        return new HashSet<>(p.getStringSet("sent", new HashSet<>()));
+    Set<String> sentToday(int t) {
+        if (!today().equals(p.getString(k("sentDate", t), ""))) return new HashSet<>();
+        return new HashSet<>(p.getStringSet(k("sent", t), new HashSet<>()));
     }
 
-    void markSent(String number) {
-        Set<String> s = sentToday();
+    void markSent(int t, String number) {
+        Set<String> s = sentToday(t);
         s.add(number);
-        p.edit().putString("sentDate", today()).putStringSet("sent", s).apply();
+        p.edit().putString(k("sentDate", t), today()).putStringSet(k("sent", t), s).apply();
     }
 
-    void clearToday() { p.edit().remove("sent").remove("sentDate").apply(); }
+    void clearToday(int t) { p.edit().remove(k("sent", t)).remove(k("sentDate", t)).apply(); }
 
     /** Deixa só os dígitos e coloca o 55 do Brasil quando faltar. */
     static String normalize(String raw) {

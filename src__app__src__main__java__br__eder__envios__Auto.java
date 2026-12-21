@@ -21,28 +21,36 @@ import javax.crypto.spec.GCMParameterSpec;
 public class Auto {
     static final String ALIAS = "envios_desenho";
 
-    static boolean on(Context c) { return new Store(c).p.getBoolean("autoOn", false); }
-    static int hour(Context c) { return new Store(c).p.getInt("autoH", 6); }
-    static int minute(Context c) { return new Store(c).p.getInt("autoM", 0); }
+    static final int[] DEF_H = {6, 13, 19};
 
-    static void set(Context c, boolean on, int h, int m) {
-        new Store(c).p.edit().putBoolean("autoOn", on).putInt("autoH", h).putInt("autoM", m).apply();
+    static boolean on(Context c, int t) { return new Store(c).p.getBoolean(Store.k("autoOn", t), false); }
+    static int hour(Context c, int t) { return new Store(c).p.getInt(Store.k("autoH", t), DEF_H[t]); }
+    static int minute(Context c, int t) { return new Store(c).p.getInt(Store.k("autoM", t), 0); }
+
+    static boolean anyOn(Context c) { return on(c, 0) || on(c, 1) || on(c, 2); }
+
+    static void set(Context c, int t, boolean on, int h, int m) {
+        new Store(c).p.edit().putBoolean(Store.k("autoOn", t), on).putInt(Store.k("autoH", t), h).putInt(Store.k("autoM", t), m).apply();
         schedule(c);
     }
 
     static void schedule(Context c) {
+        for (int t = 0; t < 3; t++) schedule(c, t);
+    }
+
+    private static void schedule(Context c, int t) {
         AlarmManager am = (AlarmManager) c.getSystemService(Context.ALARM_SERVICE);
-        Intent i = new Intent(c, AlarmReceiver.class).setAction("br.eder.envios.AUTO");
-        PendingIntent pi = PendingIntent.getBroadcast(c, 7, i, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+        Intent i = new Intent(c, AlarmReceiver.class).setAction("br.eder.envios.AUTO").putExtra("turno", t);
+        PendingIntent pi = PendingIntent.getBroadcast(c, 7 + t * 10, i, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
         am.cancel(pi);
-        if (!on(c)) return;
+        if (!on(c, t)) return;
         Calendar cal = Calendar.getInstance();
-        cal.set(Calendar.HOUR_OF_DAY, hour(c));
-        cal.set(Calendar.MINUTE, minute(c));
+        cal.set(Calendar.HOUR_OF_DAY, hour(c, t));
+        cal.set(Calendar.MINUTE, minute(c, t));
         cal.set(Calendar.SECOND, 0);
         cal.set(Calendar.MILLISECOND, 0);
         if (cal.getTimeInMillis() <= System.currentTimeMillis() + 5000) cal.add(Calendar.DAY_OF_MONTH, 1);
-        PendingIntent show = PendingIntent.getActivity(c, 8, new Intent(c, MainActivity.class), PendingIntent.FLAG_IMMUTABLE);
+        PendingIntent show = PendingIntent.getActivity(c, 8 + t * 10, new Intent(c, MainActivity.class), PendingIntent.FLAG_IMMUTABLE);
         try {
             am.setAlarmClock(new AlarmManager.AlarmClockInfo(cal.getTimeInMillis(), show), pi);
         } catch (SecurityException e) {

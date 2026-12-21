@@ -38,12 +38,13 @@ public class SendService extends AccessibilityService {
     private List<String[]> queue = new ArrayList<>();
     private int idx, ok, fail, sinceBreak;
     private boolean running, awaiting;
-    private String pkg, msg;
+    private String pkg, msg, msg2;
     private int minS, maxS;
     private PowerManager.WakeLock wl;
     private String lastStatus = "Parado";
     private String why = "";
     private boolean autoMode;
+    private int turn;
     private final List<String> failed = new ArrayList<>();
 
     private final Runnable poll = new Runnable() {
@@ -62,11 +63,14 @@ public class SendService extends AccessibilityService {
 
     boolean isRunning() { return running; }
     String lastStatus() { return lastStatus; }
+    int turn() { return turn; }
 
-    void startSending(List<String[]> q, String message, int min, int max, String whatsappPkg) {
+    void startSending(int t, List<String[]> q, String message, String message2, int min, int max, String whatsappPkg) {
         if (running) return;
+        turn = t;
         queue = new ArrayList<>(q);
         msg = message == null ? "" : message;
+        msg2 = message2 == null ? "" : message2;
         minS = Math.max(20, min);
         maxS = Math.max(minS + 5, max);
         pkg = whatsappPkg;
@@ -77,7 +81,7 @@ public class SendService extends AccessibilityService {
         try {
             //noinspection deprecation
             wl = pm.newWakeLock(PowerManager.SCREEN_DIM_WAKE_LOCK | PowerManager.ACQUIRE_CAUSES_WAKEUP, "envios:tela");
-            wl.acquire(4 * 60 * 60 * 1000L);
+            wl.acquire(6 * 60 * 60 * 1000L);
         } catch (Exception ignored) { wl = null; }
         next();
     }
@@ -126,9 +130,31 @@ public class SendService extends AccessibilityService {
             h.postDelayed(() -> { try { startActivity(back); } catch (Exception ignored) { } }, 1500);
             return;
         }
+        // Durante as pausas a tela pode apagar e bloquear: desbloqueia antes de seguir.
+        if (needsUnlock()) {
+            report("A tela bloqueou durante a pausa. Desbloqueando...");
+            wakeScreen();
+            h.postDelayed(() -> unlockThen(this::open, 0), 1500);
+            return;
+        }
+        open();
+    }
+
+    private boolean needsUnlock() {
+        KeyguardManager km = (KeyguardManager) getSystemService(Context.KEYGUARD_SERVICE);
+        PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
+        return km.isKeyguardLocked() || !pm.isInteractive();
+    }
+
+    /** Abre a conversa do contato atual com a imagem certa. */
+    private void open() {
+        if (!running || idx >= queue.size()) return;
         String[] c = queue.get(idx);
-        String text = msg.replace("{nome}", firstName(c[0])).trim();
-        Uri img = ImgProvider.uri();
+        boolean isSpecial = c.length > 2 && "1".equals(c[2]);
+        boolean specialImg = isSpecial && ImgProvider.special(this, turn).exists();
+        boolean special = isSpecial;
+        String text = (isSpecial ? msg2 : msg).replace("{nome}", firstName(c[0])).trim();
+        Uri img = specialImg ? ImgProvider.specialUri(turn) : ImgProvider.uri(turn);
         Intent i = new Intent(Intent.ACTION_SEND);
         i.setType("image/jpeg");
         i.setPackage(pkg);
@@ -137,7 +163,7 @@ public class SendService extends AccessibilityService {
         i.putExtra("jid", c[1] + "@s.whatsapp.net");
         i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_GRANT_READ_URI_PERMISSION);
         grantUriPermission(pkg, img, Intent.FLAG_GRANT_READ_URI_PERMISSION);
-        report("Enviando para " + c[0] + " (" + (idx + 1) + " de " + queue.size() + ")");
+        report("Enviando para " + c[0] + (special ? " ⭐" : "") + " (" + (idx + 1) + " de " + queue.size() + ")");
         awaiting = true;
         why = "";
         try {
@@ -173,7 +199,7 @@ public class SendService extends AccessibilityService {
             h.removeCallbacks(poll);
             ok++;
             Store st = new Store(this);
-            st.markSent(queue.get(idx)[1]);
+            st.markSent(turn, queue.get(idx)[1]);
             h.postDelayed(() -> {
                 performGlobalAction(GLOBAL_ACTION_BACK);
                 after(true);
@@ -230,15 +256,17 @@ public class SendService extends AccessibilityService {
     }
 
     /** No horário marcado (ou no teste): acende a tela, desbloqueia com o desenho e começa o envio. */
-    void autoRun(boolean test) {
-        if (running) return;
+    void autoRun(boolean test, int t) {
+        if (running) {
+            // Outro turno ainda está enviando: tenta de novo daqui a 15 minutos.
+            if (!test) h.postDelayed(() -> autoRun(false, t), 15 * 60 * 1000L);
+            return;
+        }
         Store st = new Store(this);
-        List<String[]> q = new ArrayList<>();
-        java.util.Set<String> sent = st.sentToday();
-        for (String[] c : st.contacts()) if (!sent.contains(c[1])) q.add(c);
+        List<String[]> q = st.queueToday(t);
         if (!test) {
-            if (q.isEmpty()) { report("Envio automático: ninguém para enviar hoje."); return; }
-            if (!ImgProvider.file(this).exists()) { report("Envio automático: falta a imagem do dia."); return; }
+            if (q.isEmpty()) { report(Store.TURN[t] + ": ninguém para enviar."); return; }
+            if (!ImgProvider.file(this, t).exists()) { report(Store.TURN[t] + ": falta a imagem desse turno."); return; }
         }
         if (test) {
             report("Teste: bloqueando a tela. Não toque no celular...");
@@ -253,7 +281,7 @@ public class SendService extends AccessibilityService {
                     try { startActivity(back); } catch (Exception ignored) { }
                 } else {
                     autoMode = true;
-                    startSending(q, st.msg(), st.minS(), st.maxS(), st.pkg());
+                    startSending(t, q, st.msg(t), st.msg2(t), st.minS(), st.maxS(), st.pkg());
                 }
             }, 0), 1500);
         }, test ? 5000 : 500);
@@ -262,9 +290,9 @@ public class SendService extends AccessibilityService {
     private void unlockThen(Runnable go, int attempt) {
         KeyguardManager km = (KeyguardManager) getSystemService(Context.KEYGUARD_SERVICE);
         if (!km.isKeyguardLocked()) { go.run(); return; }
-        if (attempt >= 2) { report("Não consegui desbloquear com o desenho. Envio automático cancelado hoje."); return; }
+        if (attempt >= 2) { unlockFailed("Não consegui desbloquear com o desenho. Envio parado."); return; }
         int[] seq = Auto.loadPattern(this);
-        if (seq == null || seq.length < 4) { report("Grave o seu desenho no app (passo 6)."); return; }
+        if (seq == null || seq.length < 4) { unlockFailed("A tela bloqueou e não há desenho gravado. Envio parado."); return; }
         DisplayMetrics dm = new DisplayMetrics();
         ((WindowManager) getSystemService(Context.WINDOW_SERVICE)).getDefaultDisplay().getRealMetrics(dm);
         Path sw = new Path();
@@ -273,7 +301,7 @@ public class SendService extends AccessibilityService {
         gesture(sw, 350);
         h.postDelayed(() -> {
             Rect r = findPatternArea();
-            if (r == null) { report("Não achei a área do desenho na tela de bloqueio."); return; }
+            if (r == null) { unlockFailed("Não achei a área do desenho na tela de bloqueio."); return; }
             Path p = new Path();
             for (int i = 0; i < seq.length; i++) {
                 float x = r.left + r.width() * (seq[i] % 3 * 2 + 1) / 6f;
@@ -283,6 +311,10 @@ public class SendService extends AccessibilityService {
             gesture(p, 180L * seq.length + 200);
             h.postDelayed(() -> unlockThen(go, attempt + 1), 2500);
         }, 1300);
+    }
+
+    private void unlockFailed(String m) {
+        if (running) stopSending(m); else report(m);
     }
 
     private void gesture(Path p, long ms) {
