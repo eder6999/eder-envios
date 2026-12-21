@@ -1,0 +1,99 @@
+package br.eder.envios;
+
+import android.app.AlarmManager;
+import android.app.PendingIntent;
+import android.content.Context;
+import android.content.Intent;
+import android.security.keystore.KeyGenParameterSpec;
+import android.security.keystore.KeyProperties;
+import android.util.Base64;
+
+import java.nio.charset.StandardCharsets;
+import java.security.KeyStore;
+import java.util.Calendar;
+
+import javax.crypto.Cipher;
+import javax.crypto.KeyGenerator;
+import javax.crypto.SecretKey;
+import javax.crypto.spec.GCMParameterSpec;
+
+/** Horário do envio automático e o desenho de desbloqueio, guardado cifrado no cofre do Android. */
+public class Auto {
+    static final String ALIAS = "envios_desenho";
+
+    static boolean on(Context c) { return new Store(c).p.getBoolean("autoOn", false); }
+    static int hour(Context c) { return new Store(c).p.getInt("autoH", 6); }
+    static int minute(Context c) { return new Store(c).p.getInt("autoM", 0); }
+
+    static void set(Context c, boolean on, int h, int m) {
+        new Store(c).p.edit().putBoolean("autoOn", on).putInt("autoH", h).putInt("autoM", m).apply();
+        schedule(c);
+    }
+
+    static void schedule(Context c) {
+        AlarmManager am = (AlarmManager) c.getSystemService(Context.ALARM_SERVICE);
+        Intent i = new Intent(c, AlarmReceiver.class).setAction("br.eder.envios.AUTO");
+        PendingIntent pi = PendingIntent.getBroadcast(c, 7, i, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+        am.cancel(pi);
+        if (!on(c)) return;
+        Calendar cal = Calendar.getInstance();
+        cal.set(Calendar.HOUR_OF_DAY, hour(c));
+        cal.set(Calendar.MINUTE, minute(c));
+        cal.set(Calendar.SECOND, 0);
+        cal.set(Calendar.MILLISECOND, 0);
+        if (cal.getTimeInMillis() <= System.currentTimeMillis() + 5000) cal.add(Calendar.DAY_OF_MONTH, 1);
+        PendingIntent show = PendingIntent.getActivity(c, 8, new Intent(c, MainActivity.class), PendingIntent.FLAG_IMMUTABLE);
+        try {
+            am.setAlarmClock(new AlarmManager.AlarmClockInfo(cal.getTimeInMillis(), show), pi);
+        } catch (SecurityException e) {
+            am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, cal.getTimeInMillis(), pi);
+        }
+    }
+
+    private static SecretKey key() throws Exception {
+        KeyStore ks = KeyStore.getInstance("AndroidKeyStore");
+        ks.load(null);
+        if (ks.containsAlias(ALIAS)) return ((KeyStore.SecretKeyEntry) ks.getEntry(ALIAS, null)).getSecretKey();
+        KeyGenerator kg = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore");
+        kg.init(new KeyGenParameterSpec.Builder(ALIAS, KeyProperties.PURPOSE_ENCRYPT | KeyProperties.PURPOSE_DECRYPT)
+                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                .build());
+        return kg.generateKey();
+    }
+
+    static boolean savePattern(Context c, int[] seq) {
+        try {
+            StringBuilder sb = new StringBuilder();
+            for (int v : seq) sb.append(v);
+            Cipher ci = Cipher.getInstance("AES/GCM/NoPadding");
+            ci.init(Cipher.ENCRYPT_MODE, key());
+            byte[] enc = ci.doFinal(sb.toString().getBytes(StandardCharsets.UTF_8));
+            String v = Base64.encodeToString(ci.getIV(), Base64.NO_WRAP) + ":" + Base64.encodeToString(enc, Base64.NO_WRAP);
+            new Store(c).p.edit().putString("pat", v).apply();
+            return true;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    static int[] loadPattern(Context c) {
+        try {
+            String v = new Store(c).p.getString("pat", null);
+            if (v == null) return null;
+            String[] parts = v.split(":");
+            Cipher ci = Cipher.getInstance("AES/GCM/NoPadding");
+            ci.init(Cipher.DECRYPT_MODE, key(), new GCMParameterSpec(128, Base64.decode(parts[0], Base64.NO_WRAP)));
+            String s = new String(ci.doFinal(Base64.decode(parts[1], Base64.NO_WRAP)), StandardCharsets.UTF_8);
+            int[] out = new int[s.length()];
+            for (int i = 0; i < s.length(); i++) out[i] = s.charAt(i) - '0';
+            return out;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    static boolean hasPattern(Context c) { return new Store(c).p.contains("pat"); }
+
+    static void clearPattern(Context c) { new Store(c).p.edit().remove("pat").apply(); }
+}

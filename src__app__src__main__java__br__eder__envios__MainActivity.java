@@ -3,6 +3,7 @@ package br.eder.envios;
 import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.app.TimePickerDialog;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.database.Cursor;
@@ -30,6 +31,7 @@ import android.widget.LinearLayout;
 import android.widget.RadioButton;
 import android.widget.RadioGroup;
 import android.widget.ScrollView;
+import android.widget.Switch;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -53,7 +55,9 @@ public class MainActivity extends Activity {
     ImageView preview;
     TextView imgInfo, accInfo, contactsInfo, status;
     EditText msgEdit, minEdit, maxEdit;
-    Button accBtn, startBtn;
+    Button accBtn, startBtn, timeBtn;
+    TextView autoInfo;
+    Switch autoSw;
     int dp;
 
     @Override
@@ -75,6 +79,7 @@ public class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         SendService.listener = (s, done, total, running) -> runOnUiThread(() -> showStatus(s, running));
+        Auto.schedule(this);
         refresh();
     }
 
@@ -217,6 +222,45 @@ public class MainActivity extends Activity {
         rg.setOnCheckedChangeListener((g, id) -> st.savePkg(id == r2.getId() ? "com.whatsapp.w4b" : "com.whatsapp"));
         c5.addView(rg);
 
+        LinearLayout c6 = card(root, "6. Envio automático");
+        c6.addView(text("No horário marcado o app acende a tela, desbloqueia com o seu desenho, envia para a lista e bloqueia de novo. Deixe o celular no carregador.", 14, false, SOFT));
+        autoInfo = text("", 15, true, SOFT);
+        autoInfo.setPadding(0, 8 * dp, 0, 0);
+        c6.addView(autoInfo);
+        autoSw = new Switch(this);
+        autoSw.setText("Ligar envio automático");
+        autoSw.setTextSize(16);
+        autoSw.setMinHeight(48 * dp);
+        autoSw.setChecked(Auto.on(this));
+        autoSw.setOnCheckedChangeListener((v, on) -> {
+            if (on && !Auto.hasPattern(this)) { toast("Grave o seu desenho primeiro."); v.setChecked(false); return; }
+            Auto.set(this, on, Auto.hour(this), Auto.minute(this));
+            refresh();
+        });
+        c6.addView(autoSw);
+        timeBtn = button("", Color.parseColor("#FDF0DC"), Color.parseColor("#B4531A"));
+        timeBtn.setOnClickListener(v -> new TimePickerDialog(this, (tp, hh, mm) -> { Auto.set(this, Auto.on(this), hh, mm); refresh(); }, Auto.hour(this), Auto.minute(this), true).show());
+        c6.addView(timeBtn);
+        Button rec = button("Gravar meu desenho", Color.parseColor("#FDF0DC"), Color.parseColor("#B4531A"));
+        rec.setOnClickListener(v -> recordPattern());
+        c6.addView(rec);
+        Button test = button("Testar desbloqueio agora", Color.parseColor("#FDF0DC"), Color.parseColor("#B4531A"));
+        test.setOnClickListener(v -> {
+            if (SendService.inst == null) { toast("Ative a Acessibilidade primeiro (passo 1)."); return; }
+            if (!Auto.hasPattern(this)) { toast("Grave o seu desenho primeiro."); return; }
+            new AlertDialog.Builder(this).setTitle("Testar desbloqueio")
+                    .setMessage("O app vai bloquear a tela, esperar 5 segundos e tentar desbloquear com o seu desenho. Não toque no celular durante o teste.")
+                    .setPositiveButton("Testar", (d, w) -> SendService.inst.autoRun(true))
+                    .setNegativeButton("Cancelar", null).show();
+        });
+        c6.addView(test);
+        Button perms = button("Liberar o app no Xiaomi (bateria e início automático)", Color.TRANSPARENT, Color.parseColor("#B4531A"));
+        perms.setOnClickListener(v -> startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + getPackageName()))));
+        c6.addView(perms);
+        Button del = button("Apagar meu desenho", Color.TRANSPARENT, Color.parseColor("#B3261E"));
+        del.setOnClickListener(v -> { Auto.clearPattern(this); Auto.set(this, false, Auto.hour(this), Auto.minute(this)); autoSw.setChecked(false); refresh(); toast("Desenho apagado."); });
+        c6.addView(del);
+
         status = text("", 15, true, INK);
         status.setPadding(4 * dp, 4 * dp, 4 * dp, 4 * dp);
         root.addView(status);
@@ -253,6 +297,11 @@ public class MainActivity extends Activity {
         int pend = 0;
         for (String[] c : cs) if (!sent.contains(c[1])) pend++;
         contactsInfo.setText(cs.size() + " contatos escolhidos. " + (cs.size() - pend) + " já receberam hoje, " + pend + " faltam.");
+
+        String hm = String.format(java.util.Locale.US, "%02d:%02d", Auto.hour(this), Auto.minute(this));
+        timeBtn.setText("Horário: " + hm);
+        autoInfo.setText((Auto.hasPattern(this) ? "Desenho gravado. " : "Desenho ainda não gravado. ") + (Auto.on(this) ? "Ligado: envia todo dia às " + hm + "." : "Desligado."));
+        autoInfo.setTextColor(Auto.on(this) ? OK : SOFT);
 
         boolean running = SendService.inst != null && SendService.inst.isRunning();
         showStatus(SendService.inst != null ? SendService.inst.lastStatus() : "", running);
@@ -311,6 +360,38 @@ public class MainActivity extends Activity {
                 .setPositiveButton("Começar", (d, w) -> s.startSending(q, st.msg(), st.minS(), st.maxS(), pkg))
                 .setNegativeButton("Cancelar", null)
                 .show();
+    }
+
+    /* ---------------- desenho ---------------- */
+
+    void recordPattern() {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(16 * dp, 8 * dp, 16 * dp, 0);
+        TextView info = text("Desenhe o mesmo padrão que você usa para desbloquear o celular.", 15, false, INK);
+        box.addView(info);
+        PatternView pv = new PatternView(this);
+        box.addView(pv, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        AlertDialog dlg = new AlertDialog.Builder(this).setTitle("Gravar desenho").setView(box).setNegativeButton("Cancelar", null).create();
+        final int[][] first = {null};
+        pv.done = seq -> {
+            if (seq.length < 4) { info.setText("Use pelo menos 4 pontos. Tente de novo."); pv.postDelayed(pv::clear, 600); return; }
+            if (first[0] == null) {
+                first[0] = seq;
+                info.setText("Agora desenhe de novo para confirmar.");
+                pv.postDelayed(pv::clear, 500);
+            } else if (java.util.Arrays.equals(first[0], seq)) {
+                boolean ok = Auto.savePattern(this, seq);
+                dlg.dismiss();
+                toast(ok ? "Desenho gravado com segurança." : "Não consegui gravar o desenho.");
+                refresh();
+            } else {
+                first[0] = null;
+                info.setText("Os dois desenhos ficaram diferentes. Comece de novo.");
+                pv.postDelayed(pv::clear, 600);
+            }
+        };
+        dlg.show();
     }
 
     /* ---------------- imagem ---------------- */

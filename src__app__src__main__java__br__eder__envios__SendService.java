@@ -1,6 +1,14 @@
 package br.eder.envios;
 
 import android.accessibilityservice.AccessibilityService;
+import android.accessibilityservice.GestureDescription;
+import android.app.KeyguardManager;
+import android.graphics.Path;
+import android.graphics.Rect;
+import android.os.Build;
+import android.util.DisplayMetrics;
+import android.view.WindowManager;
+import android.view.accessibility.AccessibilityWindowInfo;
 import android.content.Context;
 import android.content.Intent;
 import android.net.Uri;
@@ -35,6 +43,7 @@ public class SendService extends AccessibilityService {
     private PowerManager.WakeLock wl;
     private String lastStatus = "Parado";
     private String why = "";
+    private boolean autoMode;
     private final List<String> failed = new ArrayList<>();
 
     private final Runnable poll = new Runnable() {
@@ -107,6 +116,12 @@ public class SendService extends AccessibilityService {
         if (idx >= queue.size()) {
             String s = "Concluído: " + ok + " enviados" + (fail > 0 ? ", " + fail + " com falha:\n" + android.text.TextUtils.join("\n", failed) : "");
             stopSending(s);
+            if (autoMode) {
+                autoMode = false;
+                h.postDelayed(() -> { performGlobalAction(GLOBAL_ACTION_HOME); }, 2000);
+                h.postDelayed(this::lockNow, 4000);
+                return;
+            }
             Intent back = new Intent(this, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
             h.postDelayed(() -> { try { startActivity(back); } catch (Exception ignored) { } }, 1500);
             return;
@@ -193,6 +208,114 @@ public class SendService extends AccessibilityService {
                 CharSequence t = n.getText();
                 if ((d != null && lb.equalsIgnoreCase(d.toString().trim())) || (t != null && lb.equalsIgnoreCase(t.toString().trim()))) return n;
             }
+        }
+        return null;
+    }
+
+    /* ---------------- envio automático ---------------- */
+
+    private void lockNow() {
+        if (Build.VERSION.SDK_INT >= 28) performGlobalAction(GLOBAL_ACTION_LOCK_SCREEN);
+    }
+
+    private PowerManager.WakeLock wake;
+
+    private void wakeScreen() {
+        try {
+            PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
+            //noinspection deprecation
+            wake = pm.newWakeLock(PowerManager.SCREEN_BRIGHT_WAKE_LOCK | PowerManager.ACQUIRE_CAUSES_WAKEUP, "envios:acordar");
+            wake.acquire(60 * 1000L);
+        } catch (Exception ignored) { }
+    }
+
+    /** No horário marcado (ou no teste): acende a tela, desbloqueia com o desenho e começa o envio. */
+    void autoRun(boolean test) {
+        if (running) return;
+        Store st = new Store(this);
+        List<String[]> q = new ArrayList<>();
+        java.util.Set<String> sent = st.sentToday();
+        for (String[] c : st.contacts()) if (!sent.contains(c[1])) q.add(c);
+        if (!test) {
+            if (q.isEmpty()) { report("Envio automático: ninguém para enviar hoje."); return; }
+            if (!ImgProvider.file(this).exists()) { report("Envio automático: falta a imagem do dia."); return; }
+        }
+        if (test) {
+            report("Teste: bloqueando a tela. Não toque no celular...");
+            lockNow();
+        }
+        h.postDelayed(() -> {
+            wakeScreen();
+            h.postDelayed(() -> unlockThen(() -> {
+                if (test) {
+                    report("Teste: desbloqueio funcionou!");
+                    Intent back = new Intent(this, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    try { startActivity(back); } catch (Exception ignored) { }
+                } else {
+                    autoMode = true;
+                    startSending(q, st.msg(), st.minS(), st.maxS(), st.pkg());
+                }
+            }, 0), 1500);
+        }, test ? 5000 : 500);
+    }
+
+    private void unlockThen(Runnable go, int attempt) {
+        KeyguardManager km = (KeyguardManager) getSystemService(Context.KEYGUARD_SERVICE);
+        if (!km.isKeyguardLocked()) { go.run(); return; }
+        if (attempt >= 2) { report("Não consegui desbloquear com o desenho. Envio automático cancelado hoje."); return; }
+        int[] seq = Auto.loadPattern(this);
+        if (seq == null || seq.length < 4) { report("Grave o seu desenho no app (passo 6)."); return; }
+        DisplayMetrics dm = new DisplayMetrics();
+        ((WindowManager) getSystemService(Context.WINDOW_SERVICE)).getDefaultDisplay().getRealMetrics(dm);
+        Path sw = new Path();
+        sw.moveTo(dm.widthPixels / 2f, dm.heightPixels * 0.88f);
+        sw.lineTo(dm.widthPixels / 2f, dm.heightPixels * 0.30f);
+        gesture(sw, 350);
+        h.postDelayed(() -> {
+            Rect r = findPatternArea();
+            if (r == null) { report("Não achei a área do desenho na tela de bloqueio."); return; }
+            Path p = new Path();
+            for (int i = 0; i < seq.length; i++) {
+                float x = r.left + r.width() * (seq[i] % 3 * 2 + 1) / 6f;
+                float y = r.top + r.height() * (seq[i] / 3 * 2 + 1) / 6f;
+                if (i == 0) p.moveTo(x, y); else p.lineTo(x, y);
+            }
+            gesture(p, 180L * seq.length + 200);
+            h.postDelayed(() -> unlockThen(go, attempt + 1), 2500);
+        }, 1300);
+    }
+
+    private void gesture(Path p, long ms) {
+        GestureDescription.Builder b = new GestureDescription.Builder();
+        b.addStroke(new GestureDescription.StrokeDescription(p, 0, ms));
+        dispatchGesture(b.build(), null, null);
+    }
+
+    /** Procura o quadro do desenho (os 9 pontos) na tela de bloqueio. */
+    private Rect findPatternArea() {
+        List<AccessibilityWindowInfo> ws = getWindows();
+        for (AccessibilityWindowInfo w : ws) {
+            AccessibilityNodeInfo root = w.getRoot();
+            if (root == null) continue;
+            Rect r = scan(root, 0);
+            if (r != null) return r;
+        }
+        AccessibilityNodeInfo root = getRootInActiveWindow();
+        return root == null ? null : scan(root, 0);
+    }
+
+    private Rect scan(AccessibilityNodeInfo n, int depth) {
+        if (n == null || depth > 30) return null;
+        String id = n.getViewIdResourceName();
+        CharSequence cls = n.getClassName();
+        if ((id != null && id.toLowerCase().contains("lockpattern")) || (cls != null && cls.toString().contains("LockPatternView"))) {
+            Rect r = new Rect();
+            n.getBoundsInScreen(r);
+            if (r.width() > 100 && r.height() > 100) return r;
+        }
+        for (int i = 0; i < n.getChildCount(); i++) {
+            Rect r = scan(n.getChild(i), depth + 1);
+            if (r != null) return r;
         }
         return null;
     }
