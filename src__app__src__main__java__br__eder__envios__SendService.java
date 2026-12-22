@@ -50,12 +50,16 @@ public class SendService extends AccessibilityService {
     private final Runnable poll = new Runnable() {
         @Override public void run() {
             if (!awaiting) return;
-            tryClick();
+            try { tryClick(); } catch (Throwable ignored) { }
             if (awaiting) h.postDelayed(this, 1500);
         }
     };
 
-    @Override protected void onServiceConnected() { inst = this; }
+    @Override protected void onServiceConnected() {
+        inst = this;
+        Guard.Crash.install(this);
+        Guard.start(this);
+    }
 
     @Override public boolean onUnbind(Intent intent) { stopSending("Serviço desligado"); inst = null; return super.onUnbind(intent); }
 
@@ -179,7 +183,8 @@ public class SendService extends AccessibilityService {
 
     @Override
     public void onAccessibilityEvent(AccessibilityEvent e) {
-        if (awaiting) tryClick();
+        if (!awaiting) return;
+        try { tryClick(); } catch (Throwable ignored) { }
     }
 
     private void tryClick() {

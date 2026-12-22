@@ -49,7 +49,7 @@ import java.util.Set;
 
 public class MainActivity extends Activity {
 
-    static final int PERM_CONTACTS = 2, PICK_BASE = 100;
+    static final int PERM_CONTACTS = 2, PICK_BASE = 100, PERM_NOTIF = 3;
 
     // Visual escuro e dourado
     static final int BG = Color.parseColor("#0F1420"), CARD = Color.parseColor("#1A2133"), LINE = Color.parseColor("#2A3247"),
@@ -64,6 +64,7 @@ public class MainActivity extends Activity {
     int turn;                     // turno que está aberto na tela
     boolean pickingSpecial;
 
+    TextView repairInfo, errInfo;
     TextView accInfo, liveTag, bigNum, bigOf, statusLine, turnTitle, turnInfo, autoInfo, allInfo, spInfo, patInfo;
     LinearLayout accCard, barFill, barRest;
     Button accBtn, startBtn, timeBtn;
@@ -78,6 +79,9 @@ public class MainActivity extends Activity {
     protected void onCreate(Bundle b) {
         super.onCreate(b);
         st = new Store(this);
+        Guard.Crash.install(this);
+        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission("android.permission.POST_NOTIFICATIONS") != PackageManager.PERMISSION_GRANTED)
+            requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, PERM_NOTIF);
         dp = (int) getResources().getDisplayMetrics().density;
         try { getWindow().setStatusBarColor(BG); getWindow().setNavigationBarColor(BG); } catch (Exception ignored) { }
         int hr = Calendar.getInstance().get(Calendar.HOUR_OF_DAY);
@@ -97,6 +101,8 @@ public class MainActivity extends Activity {
         super.onResume();
         SendService.listener = (s, done, total, running) -> runOnUiThread(() -> showStatus(s, done, total, running));
         Auto.schedule(this);
+        Guard.start(this);
+        if (Guard.heal(this)) toast("A acessibilidade tinha travado e foi religada.");
         refresh();
     }
 
@@ -411,6 +417,15 @@ public class MainActivity extends Activity {
         Button perms = button("Liberar o app no Xiaomi (bateria e início automático)", "ghost");
         perms.setOnClickListener(v -> startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + getPackageName()))));
         c6.addView(perms);
+        TextView rl = label("Reparo automático da acessibilidade");
+        rl.setPadding(0, 18 * dp, 0, 4 * dp);
+        c6.addView(rl);
+        repairInfo = text("", 13, false, MUTED);
+        c6.addView(repairInfo);
+        errInfo = text("", 12, false, RED);
+        errInfo.setPadding(0, 8 * dp, 0, 0);
+        errInfo.setTextIsSelectable(true);
+        c6.addView(errInfo);
         Button del = button("Apagar meu desenho", "danger");
         del.setOnClickListener(v -> {
             Auto.clearPattern(this);
@@ -420,7 +435,7 @@ public class MainActivity extends Activity {
         });
         c6.addView(del);
 
-        TextView ver = text("Versão 1.3", 12, false, MUTED);
+        TextView ver = text("Versão 1.4", 12, false, MUTED);
         ver.setGravity(Gravity.CENTER);
         root.addView(ver, full(6));
 
@@ -437,7 +452,17 @@ public class MainActivity extends Activity {
         loading = true;
         boolean acc = SendService.inst != null;
         accCard.setVisibility(acc ? View.GONE : View.VISIBLE);
-        accInfo.setText("Desligada. Toque abaixo, procure \"Eder Envios\" e ative.");
+        accInfo.setText(Guard.stuck(this)
+                ? "A acessibilidade travou (aparece \"Este serviço está com problemas\"). Toque abaixo, abra Eder Envios, desligue e ligue de novo."
+                : "Desligada. Toque abaixo, procure \"Eder Envios\" e ative.");
+        repairInfo.setText(Guard.canHeal(this)
+                ? "Ligado ✓ Se a acessibilidade travar, o app desliga e liga sozinho."
+                : "Desligado. Para ligar, é preciso rodar um comando uma vez com o celular no computador. Peça o passo a passo ao Claude.");
+        repairInfo.setTextColor(Guard.canHeal(this) ? GREEN : MUTED);
+        String err = Guard.Crash.read(this, "erros.txt");
+        String note = Guard.Crash.read(this, "avisos.txt");
+        errInfo.setText((err.isEmpty() ? "" : "Último erro do app (mande um print ao Claude):\n" + err) + (note.isEmpty() ? "" : (err.isEmpty() ? "" : "\n") + "Aviso: " + note.trim()));
+        errInfo.setVisibility(err.isEmpty() && note.isEmpty() ? View.GONE : View.VISIBLE);
 
         for (int t = 0; t < 3; t++) {
             boolean sel = t == turn;
