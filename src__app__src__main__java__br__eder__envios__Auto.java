@@ -70,6 +70,17 @@ public class Auto {
         return kg.generateKey();
     }
 
+    /** "pin" se o usuário gravou um PIN; senão é desenho. */
+    static boolean isPin(Context c) { return "pin".equals(new Store(c).p.getString("patType", "desenho")); }
+
+    static boolean savePin(Context c, String pin) {
+        int[] d = new int[pin.length()];
+        for (int i = 0; i < d.length; i++) d[i] = pin.charAt(i) - '0';
+        boolean ok = savePattern(c, d);
+        if (ok) new Store(c).p.edit().putString("patType", "pin").apply();
+        return ok;
+    }
+
     static boolean savePattern(Context c, int[] seq) {
         try {
             StringBuilder sb = new StringBuilder();
@@ -78,7 +89,7 @@ public class Auto {
             ci.init(Cipher.ENCRYPT_MODE, key());
             byte[] enc = ci.doFinal(sb.toString().getBytes(StandardCharsets.UTF_8));
             String v = Base64.encodeToString(ci.getIV(), Base64.NO_WRAP) + ":" + Base64.encodeToString(enc, Base64.NO_WRAP);
-            new Store(c).p.edit().putString("pat", v).apply();
+            new Store(c).p.edit().putString("pat", v).putString("patType", "desenho").apply();
             return true;
         } catch (Exception e) {
             return false;
@@ -103,5 +114,5 @@ public class Auto {
 
     static boolean hasPattern(Context c) { return new Store(c).p.contains("pat"); }
 
-    static void clearPattern(Context c) { new Store(c).p.edit().remove("pat").apply(); }
+    static void clearPattern(Context c) { new Store(c).p.edit().remove("pat").remove("patType").apply(); }
 }

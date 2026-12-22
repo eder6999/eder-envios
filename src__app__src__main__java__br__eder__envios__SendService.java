@@ -297,13 +297,18 @@ public class SendService extends AccessibilityService {
         if (!km.isKeyguardLocked()) { go.run(); return; }
         if (attempt >= 2) { unlockFailed("Não consegui desbloquear com o desenho. Envio parado."); return; }
         int[] seq = Auto.loadPattern(this);
-        if (seq == null || seq.length < 4) { unlockFailed("A tela bloqueou e não há desenho gravado. Envio parado."); return; }
+        if (seq == null || seq.length < 4) { unlockFailed("A tela bloqueou e não há desenho nem PIN gravado. Envio parado."); return; }
+        boolean pin = Auto.isPin(this);
         DisplayMetrics dm = new DisplayMetrics();
         ((WindowManager) getSystemService(Context.WINDOW_SERVICE)).getDefaultDisplay().getRealMetrics(dm);
         Path sw = new Path();
         sw.moveTo(dm.widthPixels / 2f, dm.heightPixels * 0.88f);
         sw.lineTo(dm.widthPixels / 2f, dm.heightPixels * 0.30f);
         gesture(sw, 350);
+        if (pin) {
+            h.postDelayed(() -> typePin(seq, 0, () -> h.postDelayed(() -> unlockThen(go, attempt + 1), 2500)), 1300);
+            return;
+        }
         h.postDelayed(() -> {
             Rect r = findPatternArea();
             if (r == null) { unlockFailed("Não achei a área do desenho na tela de bloqueio."); return; }
@@ -316,6 +321,62 @@ public class SendService extends AccessibilityService {
             gesture(p, 180L * seq.length + 200);
             h.postDelayed(() -> unlockThen(go, attempt + 1), 2500);
         }, 1300);
+    }
+
+    /** Toca nos números do teclado do PIN, um de cada vez, e depois no botão de confirmar (se existir). */
+    private void typePin(int[] seq, int i, Runnable done) {
+        if (i >= seq.length) {
+            h.postDelayed(() -> {
+                Rect ok = findKey(new String[]{"enter", "ok", "confirm", "done"}, new String[]{"OK", "Enter", "Entrar", "Confirmar", "Concluído", "Done"});
+                if (ok != null) tap(ok);
+                h.postDelayed(done, 600);
+            }, 400);
+            return;
+        }
+        String d = String.valueOf(seq[i]);
+        Rect r = findKey(new String[]{"key" + d, "digit" + d, "num" + d, "number" + d, "_" + d}, new String[]{d});
+        if (r == null) { unlockFailed("Não achei o teclado do PIN na tela de bloqueio."); return; }
+        tap(r);
+        h.postDelayed(() -> typePin(seq, i + 1, done), 280);
+    }
+
+    private void tap(Rect r) {
+        Path p = new Path();
+        p.moveTo(r.exactCenterX(), r.exactCenterY());
+        gesture(p, 60);
+    }
+
+    /** Procura uma tecla do teclado de PIN pelo id (terminando com um dos ids) ou pelo texto exato. */
+    private Rect findKey(String[] idEnds, String[] texts) {
+        for (AccessibilityWindowInfo w : getWindows()) {
+            Rect r = keyScan(w.getRoot(), idEnds, texts, 0);
+            if (r != null) return r;
+        }
+        return null;
+    }
+
+    private Rect keyScan(AccessibilityNodeInfo n, String[] idEnds, String[] texts, int depth) {
+        if (n == null || depth > 30) return null;
+        String id = n.getViewIdResourceName();
+        String idl = id == null ? "" : id.toLowerCase();
+        boolean match = false;
+        for (String e : idEnds) if (!idl.isEmpty() && idl.endsWith(e)) { match = true; break; }
+        if (!match) {
+            CharSequence t = n.getText(), cd = n.getContentDescription();
+            String tt = t == null ? "" : t.toString().trim();
+            String cc = cd == null ? "" : cd.toString().trim();
+            for (String x : texts) if (x.equalsIgnoreCase(tt) || x.equalsIgnoreCase(cc)) { match = true; break; }
+        }
+        if (match) {
+            Rect r = new Rect();
+            n.getBoundsInScreen(r);
+            if (r.width() > 20 && r.height() > 20) return r;
+        }
+        for (int i = 0; i < n.getChildCount(); i++) {
+            Rect r = keyScan(n.getChild(i), idEnds, texts, depth + 1);
+            if (r != null) return r;
+        }
+        return null;
     }
 
     private void unlockFailed(String m) {

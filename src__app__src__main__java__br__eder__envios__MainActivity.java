@@ -319,7 +319,7 @@ public class MainActivity extends Activity {
         autoSw.setTrackTintList(new ColorStateList(new int[][]{{android.R.attr.state_checked}, {}}, new int[]{GOLD_LINE, LINE}));
         autoSw.setOnCheckedChangeListener((v, on) -> {
             if (loading) return;
-            if (on && !Auto.hasPattern(this)) { toast("Grave o seu desenho primeiro (lá embaixo, em Desbloqueio)."); v.setChecked(false); return; }
+            if (on && !Auto.hasPattern(this)) { toast("Grave o seu desenho ou PIN primeiro (lá embaixo, em Desbloqueio)."); v.setChecked(false); return; }
             Auto.set(this, turn, on, Auto.hour(this, turn), Auto.minute(this, turn));
             refresh();
         });
@@ -404,10 +404,13 @@ public class MainActivity extends Activity {
         Button rec = button("Gravar meu desenho", "outline");
         rec.setOnClickListener(v -> recordPattern());
         c6.addView(rec);
+        Button recPin = button("Usar PIN em vez de desenho", "outline");
+        recPin.setOnClickListener(v -> recordPin());
+        c6.addView(recPin);
         Button test = button("Testar desbloqueio agora", "outline");
         test.setOnClickListener(v -> {
             if (SendService.inst == null) { toast("Ative a Acessibilidade primeiro."); return; }
-            if (!Auto.hasPattern(this)) { toast("Grave o seu desenho primeiro."); return; }
+            if (!Auto.hasPattern(this)) { toast("Grave o seu desenho ou PIN primeiro."); return; }
             new AlertDialog.Builder(this).setTitle("Testar desbloqueio")
                     .setMessage("O app vai bloquear a tela, esperar 5 segundos e tentar desbloquear com o seu desenho. Não toque no celular durante o teste.")
                     .setPositiveButton("Testar", (d, w) -> SendService.inst.autoRun(true, turn))
@@ -426,16 +429,16 @@ public class MainActivity extends Activity {
         errInfo.setPadding(0, 8 * dp, 0, 0);
         errInfo.setTextIsSelectable(true);
         c6.addView(errInfo);
-        Button del = button("Apagar meu desenho", "danger");
+        Button del = button("Apagar meu desenho ou PIN", "danger");
         del.setOnClickListener(v -> {
             Auto.clearPattern(this);
             for (int t = 0; t < 3; t++) Auto.set(this, t, false, Auto.hour(this, t), Auto.minute(this, t));
             refresh();
-            toast("Desenho apagado. Os envios automáticos foram desligados.");
+            toast("Desenho ou PIN apagado. Os envios automáticos foram desligados.");
         });
         c6.addView(del);
 
-        TextView ver = text("Versão 1.4", 12, false, MUTED);
+        TextView ver = text("Versão 1.5", 12, false, MUTED);
         ver.setGravity(Gravity.CENTER);
         root.addView(ver, full(6));
 
@@ -489,7 +492,7 @@ public class MainActivity extends Activity {
 
         allInfo.setText("Todos: " + st.contacts().size() + " contatos");
         spInfo.setText("Especiais ⭐: " + st.specials().size() + " pessoas");
-        patInfo.setText(Auto.hasPattern(this) ? "Desenho gravado ✓" : "Desenho ainda não gravado");
+        patInfo.setText(Auto.hasPattern(this) ? (Auto.isPin(this) ? "PIN gravado ✓" : "Desenho gravado ✓") : "Nenhum desenho ou PIN gravado");
         patInfo.setTextColor(Auto.hasPattern(this) ? GREEN : RED);
 
         SendService s = SendService.inst;
@@ -572,6 +575,30 @@ public class MainActivity extends Activity {
     }
 
     /* ---------------- desenho ---------------- */
+
+    /** Grava o PIN da tela de bloqueio (digitado duas vezes), cifrado no cofre do Android. */
+    void recordPin() {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(20 * dp, 8 * dp, 20 * dp, 0);
+        box.addView(text("Digite o mesmo PIN que você usa para desbloquear o celular. Ele fica guardado só neste aparelho.", 15, false, INK));
+        EditText p1 = new EditText(this), p2 = new EditText(this);
+        p1.setHint("PIN");
+        p2.setHint("Repita o PIN");
+        for (EditText e : new EditText[]{p1, p2}) {
+            e.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_VARIATION_PASSWORD);
+            box.addView(e);
+        }
+        new AlertDialog.Builder(this).setTitle("Gravar PIN").setView(box)
+                .setPositiveButton("Gravar", (d, w) -> {
+                    String a = p1.getText().toString().trim(), b = p2.getText().toString().trim();
+                    if (a.length() < 4 || !a.matches("[0-9]+")) { toast("O PIN precisa ter pelo menos 4 números."); return; }
+                    if (!a.equals(b)) { toast("Os dois PINs ficaram diferentes. Tente de novo."); return; }
+                    toast(Auto.savePin(this, a) ? "PIN gravado com segurança." : "Não consegui gravar o PIN.");
+                    refresh();
+                })
+                .setNegativeButton("Cancelar", null).show();
+    }
 
     void recordPattern() {
         LinearLayout box = new LinearLayout(this);
