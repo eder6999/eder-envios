@@ -59,6 +59,22 @@ public class SendService extends AccessibilityService {
         inst = this;
         Guard.Crash.install(this);
         Guard.start(this);
+        listen(false);
+    }
+
+    /**
+     * Fora do envio o serviço fica "dormindo": não recebe nenhum evento das outras telas,
+     * para não pesar no celular. Só escuta quando está enviando.
+     */
+    void listen(boolean on) {
+        try {
+            android.accessibilityservice.AccessibilityServiceInfo info = getServiceInfo();
+            if (info == null) return;
+            info.eventTypes = on ? (android.view.accessibility.AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
+                    | android.view.accessibility.AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED) : 0;
+            info.notificationTimeout = on ? 200 : 1000;
+            setServiceInfo(info);
+        } catch (Throwable ignored) { }
     }
 
     @Override public boolean onUnbind(Intent intent) { stopSending("Serviço desligado"); inst = null; return super.onUnbind(intent); }
@@ -81,6 +97,7 @@ public class SendService extends AccessibilityService {
         idx = ok = fail = sinceBreak = 0;
         failed.clear();
         running = true;
+        listen(true);
         PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
         try {
             //noinspection deprecation
@@ -92,6 +109,7 @@ public class SendService extends AccessibilityService {
 
     void stopSending(String why) {
         running = false;
+        listen(false);
         awaiting = false;
         h.removeCallbacksAndMessages(null);
         if (wl != null && wl.isHeld()) wl.release();

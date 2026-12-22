@@ -36,7 +36,7 @@ public class Guard extends Service {
     private final Runnable check = new Runnable() {
         @Override public void run() {
             try { heal(Guard.this); } catch (Throwable ignored) { }
-            h.postDelayed(this, 3 * 60 * 1000L);
+            h.postDelayed(this, 10 * 60 * 1000L);
         }
     };
 
@@ -100,8 +100,18 @@ public class Guard extends Service {
     }
 
     /** Desliga e liga a acessibilidade do app, como o usuário faria na mão. */
+    static long lastHeal;
+    static int healsThisHour;
+    static long hourStart;
+
     static boolean heal(Context c) {
         if (!stuck(c) || !canHeal(c)) return false;
+        // Limite: no máximo 1 reparo a cada 10 minutos e 3 por hora, para nunca ficar ligando e desligando sem parar.
+        long now = System.currentTimeMillis();
+        if (now - hourStart > 60 * 60 * 1000L) { hourStart = now; healsThisHour = 0; }
+        if (now - lastHeal < 10 * 60 * 1000L || healsThisHour >= 3) return false;
+        lastHeal = now;
+        healsThisHour++;
         try {
             String s = Settings.Secure.getString(c.getContentResolver(), Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES);
             StringBuilder others = new StringBuilder();

@@ -438,7 +438,7 @@ public class MainActivity extends Activity {
         });
         c6.addView(del);
 
-        TextView ver = text("Versão 1.5", 12, false, MUTED);
+        TextView ver = text("Versão 1.6", 12, false, MUTED);
         ver.setGravity(Gravity.CENTER);
         root.addView(ver, full(6));
 
