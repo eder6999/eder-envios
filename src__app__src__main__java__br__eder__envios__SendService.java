@@ -115,6 +115,14 @@ public class SendService extends AccessibilityService {
         if (wl != null && wl.isHeld()) wl.release();
         wl = null;
         report(why);
+        sleepLater();
+    }
+
+    /** No modo leve, desliga a acessibilidade alguns segundos depois de terminar. */
+    private void sleepLater() {
+        if (!Guard.light(this)) return;
+        final Context app = getApplicationContext();
+        new Handler(Looper.getMainLooper()).postDelayed(() -> Guard.turnOff(app), 12000);
     }
 
     private void report(String s) {
@@ -300,6 +308,7 @@ public class SendService extends AccessibilityService {
             h.postDelayed(() -> unlockThen(() -> {
                 if (test) {
                     report("Teste: desbloqueio funcionou!");
+                    sleepLater();
                     Intent back = new Intent(this, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
                     try { startActivity(back); } catch (Exception ignored) { }
                 } else {

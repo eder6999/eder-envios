@@ -74,7 +74,7 @@ public class Guard extends Service {
             stopSelf();
             return;
         }
-        h.postDelayed(check, 20 * 1000L);
+        // Sem verificação periódica: no modo leve a acessibilidade fica desligada de propósito.
     }
 
     @Override public int onStartCommand(Intent intent, int flags, int startId) { return START_STICKY; }
@@ -97,6 +97,58 @@ public class Guard extends Service {
     /** O usuário rodou o comando no computador que libera o reparo automático? */
     static boolean canHeal(Context c) {
         return c.checkSelfPermission("android.permission.WRITE_SECURE_SETTINGS") == PackageManager.PERMISSION_GRANTED;
+    }
+
+    /* ---------------- modo leve ---------------- */
+
+    /** Modo leve: com a permissão do computador, a acessibilidade só fica ligada durante os envios. */
+    static boolean light(Context c) { return canHeal(c); }
+
+    private static String others(Context c) {
+        String s = Settings.Secure.getString(c.getContentResolver(), Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES);
+        StringBuilder o = new StringBuilder();
+        if (s != null) for (String part : s.split(":")) {
+            if (part.isEmpty() || part.equals(ME) || part.equals(ME_SHORT)) continue;
+            if (o.length() > 0) o.append(':');
+            o.append(part);
+        }
+        return o.toString();
+    }
+
+    /** Liga a acessibilidade do app (desligando antes, caso esteja "com problemas"). */
+    static void turnOn(Context c) {
+        if (!canHeal(c) || SendService.inst != null) return;
+        try {
+            String without = others(c);
+            Settings.Secure.putString(c.getContentResolver(), Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES, without);
+            Settings.Secure.putString(c.getContentResolver(), Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES, without.isEmpty() ? ME : without + ":" + ME);
+            Settings.Secure.putString(c.getContentResolver(), Settings.Secure.ACCESSIBILITY_ENABLED, "1");
+        } catch (Throwable ignored) { }
+    }
+
+    /** Desliga a acessibilidade do app, deixando o celular leve até o próximo envio. */
+    static void turnOff(Context c) {
+        if (!canHeal(c) || !switchedOn(c)) return;
+        if (SendService.inst != null && SendService.inst.isRunning()) return;
+        try {
+            Settings.Secure.putString(c.getContentResolver(), Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES, others(c));
+        } catch (Throwable ignored) { }
+    }
+
+    /** Garante a acessibilidade ligada e então roda a tarefa (espera até 15 segundos). */
+    static void whenReady(Context c, Runnable task, Runnable failed) {
+        if (SendService.inst != null) { task.run(); return; }
+        if (!canHeal(c)) { failed.run(); return; }
+        turnOn(c);
+        final Handler hh = new Handler(Looper.getMainLooper());
+        final int[] n = {0};
+        hh.postDelayed(new Runnable() {
+            @Override public void run() {
+                if (SendService.inst != null) { task.run(); return; }
+                if (++n[0] >= 15) { failed.run(); return; }
+                hh.postDelayed(this, 1000);
+            }
+        }, 1000);
     }
 
     /** Desliga e liga a acessibilidade do app, como o usuário faria na mão. */

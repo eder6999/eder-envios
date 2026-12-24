@@ -102,7 +102,6 @@ public class MainActivity extends Activity {
         SendService.listener = (s, done, total, running) -> runOnUiThread(() -> showStatus(s, done, total, running));
         Auto.schedule(this);
         Guard.start(this);
-        if (Guard.heal(this)) toast("A acessibilidade tinha travado e foi religada.");
         refresh();
     }
 
@@ -409,11 +408,13 @@ public class MainActivity extends Activity {
         c6.addView(recPin);
         Button test = button("Testar desbloqueio agora", "outline");
         test.setOnClickListener(v -> {
-            if (SendService.inst == null) { toast("Ative a Acessibilidade primeiro."); return; }
+            if (SendService.inst == null && !Guard.light(this)) { toast("Ative a Acessibilidade primeiro."); return; }
             if (!Auto.hasPattern(this)) { toast("Grave o seu desenho ou PIN primeiro."); return; }
             new AlertDialog.Builder(this).setTitle("Testar desbloqueio")
                     .setMessage("O app vai bloquear a tela, esperar 5 segundos e tentar desbloquear com o seu desenho. Não toque no celular durante o teste.")
-                    .setPositiveButton("Testar", (d, w) -> SendService.inst.autoRun(true, turn))
+                    .setPositiveButton("Testar", (d, w) -> Guard.whenReady(this,
+                            () -> SendService.inst.autoRun(true, turn),
+                            () -> toast("A acessibilidade não ligou. Ligue na mão em Acessibilidade.")))
                     .setNegativeButton("Cancelar", null).show();
         });
         c6.addView(test);
@@ -438,7 +439,7 @@ public class MainActivity extends Activity {
         });
         c6.addView(del);
 
-        TextView ver = text("Versão 1.6", 12, false, MUTED);
+        TextView ver = text("Versão 1.7", 12, false, MUTED);
         ver.setGravity(Gravity.CENTER);
         root.addView(ver, full(6));
 
@@ -453,13 +454,13 @@ public class MainActivity extends Activity {
     void refresh() {
         saveFields();
         loading = true;
-        boolean acc = SendService.inst != null;
+        boolean acc = SendService.inst != null || Guard.light(this);
         accCard.setVisibility(acc ? View.GONE : View.VISIBLE);
         accInfo.setText(Guard.stuck(this)
                 ? "A acessibilidade travou (aparece \"Este serviço está com problemas\"). Toque abaixo, abra Eder Envios, desligue e ligue de novo."
                 : "Desligada. Toque abaixo, procure \"Eder Envios\" e ative.");
         repairInfo.setText(Guard.canHeal(this)
-                ? "Ligado ✓ Se a acessibilidade travar, o app desliga e liga sozinho."
+                ? "Modo leve ligado ✓ A acessibilidade fica desligada e o app liga ela sozinho só na hora dos envios. Não precisa ligar na mão."
                 : "Desligado. Para ligar, é preciso rodar um comando uma vez com o celular no computador. Peça o passo a passo ao Claude.");
         repairInfo.setTextColor(Guard.canHeal(this) ? GREEN : MUTED);
         String err = Guard.Crash.read(this, "erros.txt");
@@ -553,9 +554,15 @@ public class MainActivity extends Activity {
     /* ---------------- envio ---------------- */
 
     void toggle() {
-        SendService s = SendService.inst;
-        if (s == null) { toast("Ative a permissão de Acessibilidade primeiro."); return; }
-        if (s.isRunning()) { s.stopSending("Envio parado por você."); return; }
+        SendService cur = SendService.inst;
+        if (cur != null && cur.isRunning()) { cur.stopSending("Envio parado por você."); return; }
+        if (cur == null && !Guard.light(this)) { toast("Ative a permissão de Acessibilidade primeiro."); return; }
+        if (cur == null) {
+            statusLine.setText("Ligando a acessibilidade...");
+            Guard.whenReady(this, this::toggle, () -> toast("A acessibilidade não ligou. Ligue na mão em Acessibilidade."));
+            return;
+        }
+        SendService s = cur;
         saveFields();
         final int t = turn;
         File f = ImgProvider.file(this, t);
